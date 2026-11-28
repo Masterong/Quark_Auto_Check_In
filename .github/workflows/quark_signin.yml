@@ -5,6 +5,15 @@ on:
     - cron: "0 1 * * *" # 北京时间 09:00
     - cron: "0 5 * * *" # 北京时间 13:00，失败兜底
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "sign=正常签到；probe=只检查凭证是否有效（不签到）"
+        required: false
+        default: sign
+        type: choice
+        options:
+          - sign
+          - probe
 
 permissions:
   contents: read
@@ -12,6 +21,12 @@ permissions:
 concurrency:
   group: quark-signin-${{ github.repository }}
   cancel-in-progress: false
+
+env:
+  # 手动触发时取输入值；定时触发没有输入，固定按 sign 执行
+  MODE: ${{ github.event.inputs.mode || 'sign' }}
+  # error=仅异常时推送，always=每次都推送
+  NOTIFY_ON: ${{ vars.NOTIFY_ON || 'error' }}
 
 jobs:
   sign-in:
@@ -25,6 +40,7 @@ jobs:
 
       - name: 恢复今日成功标记
         id: cache-success
+        if: env.MODE == 'sign'
         uses: actions/cache/restore@v6
         with:
           path: .cache/quark-signin
@@ -66,16 +82,35 @@ jobs:
         if: steps.cache-success.outputs.cache-hit != 'true'
         env:
           COOKIE_QUARK: ${{ secrets.COOKIE_QUARK }}
-        run: python checkIn_Quark.py
+          BARK_KEY: ${{ secrets.BARK_KEY }}
+          SCT_SENDKEY: ${{ secrets.SCT_SENDKEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        shell: bash
+        run: |
+          if [ "${MODE}" = "probe" ]; then
+            echo "运行模式：只检查凭证（不提交签到）"
+            python quark_signin.py --probe
+          else
+            echo "运行模式：正常签到"
+            python quark_signin.py
+          fi
+
+      - name: 失败提示
+        if: failure()
+        shell: bash
+        run: |
+          echo "::error title=本次任务未完成::请看本次运行 Summary 里的结果表。退出码 2 = 没有配置 COOKIE_QUARK；状态显示“凭证失效” = 需要重新抓包并更新 Secret。"
 
       - name: 生成今日成功标记
-        if: success() && steps.cache-success.outputs.cache-hit != 'true'
+        if: success() && env.MODE == 'sign' && steps.cache-success.outputs.cache-hit != 'true'
         run: |
           mkdir -p .cache/quark-signin
           echo "${{ steps.date.outputs.today }}" > .cache/quark-signin/success
 
       - name: 保存今日成功标记
-        if: success() && steps.cache-success.outputs.cache-hit != 'true'
+        if: success() && env.MODE == 'sign' && steps.cache-success.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: .cache/quark-signin
