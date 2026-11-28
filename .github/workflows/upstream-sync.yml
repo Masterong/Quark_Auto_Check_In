@@ -1,0 +1,80 @@
+name: 同步上游更新
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # 每周一 UTC 03:00（北京时间 11:00）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: quark-upstream-sync-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: Liu8Can/Quark_Auto_Check_In
+  UPSTREAM_BRANCH: main
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: 合并上游改动
+        shell: bash
+        run: |
+          set -o pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || true
+          git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
+
+          if git merge-base --is-ancestor upstream/"${UPSTREAM_BRANCH}" HEAD; then
+            echo "::notice title=无需同步::上游没有新提交，本次跳过。"
+            exit 0
+          fi
+
+          if git merge --no-edit upstream/"${UPSTREAM_BRANCH}"; then
+            git push origin HEAD:refs/heads/main
+            echo "::notice title=已同步上游::上游改动已自动合并到 main。"
+          else
+            git merge --abort || true
+            echo "::error title=自动合并冲突::上游改动与本地修改冲突，本次未同步，main 保持原样。"
+            exit 1
+          fi
+
+      - name: 冲突时创建 Issue 提醒
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          open_count=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open \
+            --search "上游同步失败 in:title" --json number --jq 'length')
+          if [ "${open_count}" != "0" ]; then
+            echo "已有未关闭的同步失败 Issue，本次不再重复创建。"
+            exit 0
+          fi
+
+          gh issue create --repo "${GITHUB_REPOSITORY}" \
+            --title "上游同步失败，需要手动处理（$(TZ='Asia/Shanghai' date +'%Y-%m-%d')）" \
+            --body-file - <<'BODY'
+          每周自动同步上游时发生冲突，机器人已中止合并，main 分支没有被改动，签到功能照常可用。
+
+          处理办法（任选其一）：
+
+          1. 打开仓库首页，点 **Sync fork → Update branch**，让 GitHub 自己合并；
+          2. 或者直接关闭本 Issue，保持现状，下周一机器人会再次尝试。
+
+          如果连续几周都冲突，说明本地改动和上游改到了同一个文件，需要人工合并。
+          BODY
+          echo "已创建 Issue 提醒。"
