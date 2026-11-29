@@ -7,6 +7,9 @@ from unittest import mock
 
 from checkIn_Quark import QuarkAPIError
 from quark_signin import (
+    _blank_row,
+    _notify_line,
+    _row_from_info,
     annotate,
     looks_like_credential_error,
     main,
@@ -179,6 +182,36 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(self._run_serverchan(response), [])
 
 
+class NotifyLineTests(unittest.TestCase):
+    """推送正文必须回答「本轮加了多少空间」和「现在总空间多大」。"""
+
+    def test_success_line_shows_gain_and_total_space(self):
+        row = _row_from_info("落浮津", GOOD_INFO, "success", "签到成功")
+        line = _notify_line(row, "sign")
+        self.assertIn("本轮 +200.00 MB", line)
+        self.assertIn("总空间 11.46 GB", line)
+        self.assertIn("连签 4/7", line)
+
+    def test_already_signed_line_does_not_claim_a_gain(self):
+        row = _row_from_info("落浮津", GOOD_INFO, "already", "今日已签到")
+        line = _notify_line(row, "sign")
+        self.assertIn("今日已签过，本轮未新增", line)
+        self.assertNotIn("本轮 +", line)
+
+    def test_probe_line_marks_reward_as_pending(self):
+        row = _row_from_info("落浮津", UNSIGNED_INFO, "valid", "凭证有效")
+        line = _notify_line(row, "probe")
+        self.assertIn("今日未签到", line)
+        self.assertNotIn("奖励 -", line)
+
+    def test_failed_line_keeps_reason_without_space_noise(self):
+        row = _blank_row(1)
+        row.update({"status": "failed", "detail": "接口超时"})
+        line = _notify_line(row, "sign")
+        self.assertIn("接口超时", line)
+        self.assertNotIn("总空间", line)
+
+
 class MainTests(unittest.TestCase):
     def test_missing_secret_returns_config_error_with_guidance(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -218,6 +251,38 @@ class MainTests(unittest.TestCase):
             with open(os.path.join(tmp, "summary.md"), encoding="utf-8") as handle:
                 summary = handle.read()
         self.assertIn("🟢 今日已签", summary)
+
+    def test_push_message_carries_space_gain_and_total(self):
+        captured = {}
+
+        def fake_notify(title, message):
+            captured["title"] = title
+            captured["message"] = message
+            return ["Server酱"]
+
+        client = StubClient({"user": "账号"})
+
+        def factory(account):
+            client.account = account
+            return client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(
+                NO_NOTIFY_ENV,
+                GITHUB_STEP_SUMMARY=os.path.join(tmp, "summary.md"),
+                GITHUB_ACTIONS="",
+                NOTIFY_ON="always",
+            )
+            with (
+                mock.patch.dict(os.environ, env, clear=False),
+                mock.patch("quark_signin.notify", side_effect=fake_notify),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = main("user=账号;kps=1;sign=1;vcode=1;", client_factory=factory)
+
+        self.assertEqual(code, 0)
+        self.assertIn("本轮 +200.00 MB", captured["message"])
+        self.assertIn("总空间 11.46 GB", captured["message"])
 
     def test_credential_failure_is_classified_and_fails_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:
