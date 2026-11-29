@@ -432,7 +432,11 @@ def main(
     )
     notify_mode = os.getenv("NOTIFY_ON", "always").strip().lower()
     if need_alert or notify_mode in ("always", "all", "true", "1", "yes"):
-        title = "⚠️ 夸克签到异常" if need_alert else "✅ 夸克签到完成"
+        if mode == "probe":
+            # 自检模式不签到，标题必须如实说明，避免误以为今日已完成签到
+            title = "⚠️ 夸克凭证自检异常" if need_alert else "🔍 夸克凭证自检正常"
+        else:
+            title = "⚠️ 夸克签到异常" if need_alert else "✅ 夸克签到完成"
         detail_lines = [
             "- {}：{}，{}".format(
                 row["user"],
