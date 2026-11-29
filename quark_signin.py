@@ -1,4 +1,4 @@
- """夸克网盘签到入口：批量账号 + 结果摘要 + 失败注解 + 可选推送。
+"""夸克网盘签到入口：批量账号 + 结果摘要 + 失败注解 + 可选推送。
 
 设计说明
 --------
@@ -273,8 +273,11 @@ def _blank_row(index: int) -> dict:
         "user": f"账号{index}",
         "status": "failed",
         "reward": "-",
-        "progress": "-",
+        "reward_bytes": 0,
         "capacity": "-",
+        "capacity_bytes": 0,
+        "signed": False,
+        "progress": "-",
         "detail": "",
     }
 
@@ -288,17 +291,21 @@ def _row_from_info(user: str, info: dict, status: str, detail: str) -> dict:
         if isinstance(info.get("cap_composition"), dict)
         else {}
     )
-    reward_value = cap_sign.get("sign_daily_reward", 0)
+    reward_value = cap_sign.get("sign_daily_reward", 0) or 0
     reward = Quark.convert_bytes(reward_value) if reward_value else "-"
+    capacity_value = info.get("total_capacity", 0) or 0
     return {
         "user": user,
         "status": status,
         "vip": "88VIP" if info.get("88VIP") else "普通用户",
-        "capacity": Quark.convert_bytes(info.get("total_capacity", 0)),
+        "capacity": Quark.convert_bytes(capacity_value),
+        "capacity_bytes": capacity_value,
         "progress": "{}/{}".format(
             cap_sign.get("sign_progress", "?"), cap_sign.get("sign_target", "?")
         ),
         "reward": reward,
+        "reward_bytes": reward_value,
+        "signed": bool(cap_sign.get("sign_daily")),
         "accumulated": Quark.convert_bytes(composition.get("sign_reward", 0)),
         "detail": detail,
     }
@@ -312,6 +319,53 @@ def _safe_growth_info(client) -> Optional[dict]:
     except Exception as exc:
         print(f"⚠️ 签到后读取成长信息失败（不影响签到结果）：{type(exc).__name__}")
         return None
+
+
+def _notify_line(row: dict, mode: str = "sign") -> str:
+    """Compose one account's line for the push message.
+
+    微信通知里最想知道的是「这次加了多少空间、现在一共多大」，
+    所以空间数据必须出现在正文，而不是只躺在 Summary 表格里。
+    """
+
+    user = row.get("user", "-")
+    status = row.get("status", "failed")
+
+    if status in ("failed", "credential", "config"):
+        label = STATUS_LABELS.get(status, status)
+        return f"- {user}：{label}，{row.get('detail') or '-'}"
+
+    reward_bytes = row.get("reward_bytes") or 0
+    capacity_bytes = row.get("capacity_bytes") or 0
+    reward = Quark.convert_bytes(reward_bytes) if reward_bytes else "-"
+
+    if mode == "probe":
+        if row.get("signed"):
+            head = (
+                f"凭证有效，今日已签到（奖励 {reward}）"
+                if reward_bytes
+                else "凭证有效，今日已签到"
+            )
+        else:
+            head = (
+                f"凭证有效，今日未签到（奖励 {reward} 待领）"
+                if reward_bytes
+                else "凭证有效，今日未签到"
+            )
+    elif status == "success":
+        # 本轮真正到账的增量，就是接口返回的当日签到奖励
+        head = f"签到成功，本轮 +{reward}" if reward_bytes else "签到成功"
+    else:
+        head = "今日已签过，本轮未新增"
+
+    extras = []
+    if capacity_bytes:
+        extras.append(f"总空间 {Quark.convert_bytes(capacity_bytes)}")
+    progress = row.get("progress")
+    if progress and progress != "-":
+        extras.append(f"连签 {progress}")
+
+    return "- {}：{}{}".format(user, head, "，" + "，".join(extras) if extras else "")
 
 
 # ---------------------------------------------------------------------------
@@ -437,14 +491,7 @@ def main(
             title = "⚠️ 夸克凭证自检异常" if need_alert else "🔍 夸克凭证自检正常"
         else:
             title = "⚠️ 夸克签到异常" if need_alert else "✅ 夸克签到完成"
-        detail_lines = [
-            "- {}：{}，{}".format(
-                row["user"],
-                STATUS_LABELS.get(row["status"], row["status"]),
-                row["detail"],
-            )
-            for row in rows
-        ]
+        detail_lines = [_notify_line(row, mode) for row in rows]
         notify(title, "\n".join(detail_lines))
 
     print(f"\n----------执行完毕：成功 {len(entries) - failures}，失败 {failures}----------")
