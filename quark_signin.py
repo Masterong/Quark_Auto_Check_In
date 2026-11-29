@@ -201,12 +201,25 @@ def notify(title: str, message: str) -> list[str]:
     sct = os.getenv("SCT_SENDKEY", "").strip()
     if sct:
         try:
-            session.post(
+            resp = session.post(
                 f"https://sctapi.ftqq.com/{sct}.send",
                 data={"title": title[:32], "desp": text},
                 timeout=15,
             )
-            delivered.append("Server酱")
+            # Server酱 成功时返回 {"code": 0, ...}，失败会带 message
+            try:
+                payload = resp.json()
+            except ValueError:
+                payload = {}
+            if payload.get("code") == 0:
+                delivered.append("Server酱")
+            else:
+                reason = (
+                    payload.get("message")
+                    or payload.get("info")
+                    or f"HTTP {resp.status_code}"
+                )
+                print(f"⚠️ Server酱推送失败：{reason}")
         except Exception as exc:
             print(f"⚠️ Server酱推送失败：{type(exc).__name__}")
 
@@ -417,7 +430,7 @@ def main(
     need_alert = any(
         row.get("status") in ("failed", "credential", "config") for row in rows
     )
-    notify_mode = os.getenv("NOTIFY_ON", "error").strip().lower()
+    notify_mode = os.getenv("NOTIFY_ON", "always").strip().lower()
     if need_alert or notify_mode in ("always", "all", "true", "1", "yes"):
         title = "⚠️ 夸克签到异常" if need_alert else "✅ 夸克签到完成"
         detail_lines = [
