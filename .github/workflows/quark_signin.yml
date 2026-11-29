@@ -25,8 +25,8 @@ concurrency:
 env:
   # 手动触发时取输入值；定时触发没有输入，固定按 sign 执行
   MODE: ${{ github.event.inputs.mode || 'sign' }}
-  # error=仅异常时推送，always=每次都推送
-  NOTIFY_ON: ${{ vars.NOTIFY_ON || 'error' }}
+  # error=仅异常时推送，always=每次都推送（当前默认：每次都推）
+  NOTIFY_ON: ${{ vars.NOTIFY_ON || 'always' }}
 
 jobs:
   sign-in:
