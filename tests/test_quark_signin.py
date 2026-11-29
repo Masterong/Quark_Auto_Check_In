@@ -142,10 +142,41 @@ class SummaryTests(unittest.TestCase):
             self.assertFalse(write_step_summary("x"))
 
 
+class _FakeResponse:
+    """Stand-in for requests.Response used by notify()."""
+
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+        self.content = b"{}"
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("not json")
+        return self._payload
+
+
 class NotifyTests(unittest.TestCase):
     def test_no_channels_configured_returns_empty(self):
         with mock.patch.dict(os.environ, NO_NOTIFY_ENV, clear=False):
             self.assertEqual(notify("标题", "内容"), [])
+
+    def _run_serverchan(self, response):
+        session = mock.MagicMock()
+        session.post.return_value = response
+        env = dict(NO_NOTIFY_ENV, SCT_SENDKEY="SCTtest")
+        with (
+            mock.patch.dict(os.environ, env, clear=False),
+            mock.patch("quark_signin.requests.Session", return_value=session),
+        ):
+            return notify("标题", "内容")
+
+    def test_serverchan_code_zero_counts_as_delivered(self):
+        self.assertEqual(self._run_serverchan(_FakeResponse({"code": 0})), ["Server酱"])
+
+    def test_serverchan_error_code_is_not_counted(self):
+        response = _FakeResponse({"code": 40001, "message": "bad key"})
+        self.assertEqual(self._run_serverchan(response), [])
 
 
 class MainTests(unittest.TestCase):
