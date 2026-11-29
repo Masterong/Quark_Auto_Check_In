@@ -110,7 +110,15 @@ user=账号二; url=https://...;
 | `PUSHPLUS_TOKEN` | 微信（PushPlus） | [pushplus.plus](https://www.pushplus.plus) |
 | `TG_BOT_TOKEN` + `TG_CHAT_ID` | Telegram | @BotFather 建机器人后拿 chat id |
 
-默认**只在出错时推送**，不打扰。想每天都收到一条，就到 **Settings → Secrets and variables → Actions → Variables** 标签页，新建变量 `NOTIFY_ON`，值填 `always`。
+默认**每天推送一条**（`NOTIFY_ON=always`）：成功推「✅ 夸克签到完成 + 空间/连签」，失败推「⚠️ 夸克签到异常 + 原因」。想恢复安静模式，到 **Settings → Secrets and variables → Actions → Variables** 新建变量 `NOTIFY_ON`，值填 `error`。
+
+**当前启用：微信（Server酱）**。配置只要一步：
+
+1. 打开 [sct.ftqq.com](https://sct.ftqq.com) 用微信扫码登录，复制 `SendKey`（形如 `SCTxxxxxx`）；
+2. 仓库 **Settings → Secrets and variables → Actions → Secrets → New repository secret**，名字填 `SCT_SENDKEY`，值粘 SendKey；
+3. 微信关注「方糖」服务号，消息就从这里来。
+
+Server酱 Turbo 免费版每天 5 条，本仓库一天最多用 2 条（9 点 1 条；若 9 点失败，13 点兜底再 1 条），够用。
 
 ---
 
@@ -178,7 +186,7 @@ GitHub 规定仓库 60 天没活动会停用定时任务。本仓库每月有一
 
 - **失败可读**：异常会输出 GitHub Actions 注解，手机上直接看到失败原因，不用翻日志；
 - **结果留痕**：每次运行生成 Summary 表格（状态、奖励、连签进度、总容量）；
-- **推送通知**：Bark / Server酱 / PushPlus / Telegram 四选一或全开，默认只在异常时推；
+- **推送通知**：Bark / Server酱 / PushPlus / Telegram 四选一或全开，默认每天都推一条结果；
 - **凭证自检**：`--probe` 只查询不签到，抓完包可以先验一下再签；
 - **自动跟上游**：每周一自动合并上游修复，冲突时开 Issue 提醒而不是悄悄失败；
 - **文档重写**：抓包、排障、退出码按"照做就行"的顺序重排。
